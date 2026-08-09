@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Workflow debugger — customer_support_v1</title>
+<style>
+  :root{
+    --bg:#f5f5f2;
+    --panel:#ffffff;
+    --border:#e0dfd9;
+    --border-strong:#c7c5bb;
+    --text:#1c1c19;
+    --text-muted:#6d6c64;
+    --text-faint:#9c9a90;
+    --mono: ui-monospace, "SFMono-Regular", "IBM Plex Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --accent:#2b4bd6;
+    --accent-dark:#1c3399;
+    --c-pending:#9a988f;
+    --c-running:#2b6cd6;
+    --c-completed:#1f8a4c;
+    --c-failed:#c23a3a;
+    --c-skipped:#b8b6ad;
+    --c-awaiting:#b8790f;
+    --radius:8px;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size:14px; line-height:1.5;
+  }
+  a{color:var(--accent);}
+  :focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+
+  header{
+    border-bottom:1px solid var(--border);
+    background:var(--panel);
+    padding:16px 24px;
+    display:flex; align-items:baseline; justify-content:space-between; gap:12px;
+    flex-wrap:wrap;
+  }
+  header h1{font-size:16px; font-weight:600; margin:0;}
+  header .sub{font-family:var(--mono); font-size:12px; color:var(--text-muted);}
+  #poll-indicator{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-muted);}
+  #poll-dot{width:7px; height:7px; border-radius:50%; background:var(--c-pending);}
+  #poll-dot.live{background:var(--c-running); animation:pulse 1.6s ease-in-out infinite;}
+  @media (prefers-reduced-motion: reduce){ #poll-dot.live{animation:none;} }
+  @keyframes pulse{0%,100%{opacity:1;} 50%{opacity:.35;}}
+
+  main{max-width:900px; margin:0 auto; padding:24px;}
+
+  #submit-panel{
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:20px; margin-bottom:24px;
+  }
+  #submit-panel label{display:block; font-size:12px; font-weight:600; margin-bottom:8px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.03em;}
+  #req-text{
+    width:100%; min-height:80px; padding:10px 12px; border:1px solid var(--border-strong);
+    border-radius:6px; font-family:var(--sans); font-size:14px; resize:vertical; background:#fff; color:var(--text);
+  }
+  .btn{
+    appearance:none; border:none; border-radius:6px; padding:9px 16px; font-size:13px; font-weight:600;
+    cursor:pointer; font-family:var(--sans);
+  }
+  .btn-primary{background:var(--accent); color:#fff;}
+  .btn-primary:hover{background:var(--accent-dark);}
+  .btn-primary:disabled{background:var(--c-pending); cursor:not-allowed;}
+  .btn-outline{background:#fff; border:1px solid var(--border-strong); color:var(--text);}
+  .btn-outline:hover{border-color:var(--text-muted);}
+  .btn-outline:disabled{color:var(--text-faint); cursor:not-allowed;}
+  .btn-approve{background:var(--c-completed); color:#fff;}
+  .btn-reject{background:var(--c-failed); color:#fff;}
+  #submit-row{display:flex; justify-content:flex-end; margin-top:10px;}
+
+  #run-panel{display:none;}
+  #run-panel.visible{display:block;}
+  #run-meta{
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;
+    margin-bottom:16px;
+  }
+  #run-id{font-family:var(--mono); font-size:12px; color:var(--text-muted);}
+  #overall-status{
+    font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.03em;
+    padding:4px 10px; border-radius:20px; background:var(--c-pending); color:#fff;
+  }
+  #overall-status.running{background:var(--c-running);}
+  #overall-status.completed{background:var(--c-completed);}
+  #overall-status.attention{background:var(--c-failed);}
+  #overall-status.awaiting{background:var(--c-awaiting);}
+
+  #reply-banner{
+    display:none; background:#eaf6ee; border:1px solid #b7ddc3; border-radius:var(--radius);
+    padding:18px; margin-bottom:20px;
+  }
+  #reply-banner.visible{display:block;}
+  #reply-banner .label{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--c-completed); margin-bottom:6px;}
+  #reply-banner .text{font-size:15px;}
+
+  #dag{position:relative;}
+  #dag-edges{position:absolute; top:0; left:0; pointer-events:none; z-index:0; overflow:visible;}
+  .tier-row{
+    position:relative; z-index:1;
+    display:flex; justify-content:center; align-items:flex-start; gap:28px;
+    margin-bottom:56px;
+  }
+  .tier-row:last-child{margin-bottom:0;}
+
+  .card{
+    width:212px; flex:0 0 auto;
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:12px 14px; transition:border-color .15s, box-shadow .15s;
+    box-shadow:0 1px 3px rgba(20,20,15,0.05);
+  }
+  .card.status-running{border-color:var(--c-running);}
+  .card.status-failed{border-color:var(--c-failed);}
+  .card.status-awaiting_approval{border-color:var(--c-awaiting); box-shadow:0 0 0 3px rgba(184,121,15,0.1);}
+  .card-head{display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;}
+  .card-title{font-size:13px; font-weight:600;}
+  .card-id{font-family:var(--mono); font-size:11px; color:var(--text-faint); display:block; margin-top:1px;}
+  .badge{
+    font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.03em;
+    padding:3px 8px; border-radius:20px; color:#fff; white-space:nowrap;
+  }
+  .badge.pending{background:var(--c-pending);}
+  .badge.running{background:var(--c-running);}
+  .badge.completed{background:var(--c-completed);}
+  .badge.failed{background:var(--c-failed);}
+  .badge.skipped{background:var(--c-skipped); color:#5b5a53;}
+  .badge.awaiting_approval{background:var(--c-awaiting);}
+  .card.status-skipped{opacity:.55;}
+  .card.status-skipped .card-title{text-decoration:line-through;}
+
+  .card-meta{font-size:11px; color:var(--text-faint); margin-top:6px; font-family:var(--mono);}
+  .card-detail{margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:none;}
+  .card-detail.open{display:block;}
+  .card-detail h4{font-size:10px; text-transform:uppercase; letter-spacing:.03em; color:var(--text-muted); margin:8px 0 4px;}
+  .card-detail h4:first-child{margin-top:0;}
+  .card-detail pre{
+    background:#faf9f6; border:1px solid var(--border); border-radius:5px; padding:8px;
+    font-family:var(--mono); font-size:11px; margin:0; overflow-x:auto; white-space:pre-wrap; word-break:break-word;
+  }
+  .card-detail .err{color:var(--c-failed); font-family:var(--mono); font-size:11px;}
+  .card-actions{margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;}
+  .card-actions .btn{padding:6px 12px; font-size:12px;}
+
+  .log-list{display:flex; flex-direction:column; gap:0; margin-top:2px;}
+  .log-row{
+    display:flex; flex-direction:column; gap:4px; font-size:11px;
+    padding:6px 0; border-bottom:1px solid var(--border);
+  }
+  .log-row:last-child{border-bottom:none;}
+  .log-meta-line{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .log-status{
+    flex:0 0 auto; font-weight:700; text-transform:uppercase; letter-spacing:.02em; font-size:9px;
+    padding:2px 6px; border-radius:10px; color:#fff; font-family:var(--sans);
+  }
+  .log-status.running{background:var(--c-running);}
+  .log-status.completed{background:var(--c-completed);}
+  .log-status.failed{background:var(--c-failed);}
+  .log-status.skipped{background:var(--c-skipped); color:#5b5a53;}
+  .log-status.awaiting_approval{background:var(--c-awaiting);}
+  .log-time{flex:0 0 auto; color:var(--text-faint); font-family:var(--mono);}
+  .log-attempt{flex:0 0 auto; color:var(--text-faint); font-family:var(--mono);}
+  .log-message{
+    color:var(--text); line-height:1.4;
+    overflow-wrap:break-word; word-break:normal;
+  }
+  .log-empty{font-size:12px; color:var(--text-muted); padding:4px 0;}
+
+  #toast{
+    position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+    background:#231f1a; color:#fff; padding:10px 16px; border-radius:6px; font-size:13px;
+    display:none; max-width:90vw;
+  }
+  #toast.visible{display:block;}
+
+  @media (max-width:640px){
+    .tier-row{flex-direction:column; align-items:stretch; gap:12px; margin-bottom:32px;}
+    .card{width:100%;}
+    #dag-edges{display:none;}
+    main{padding:16px;}
+  }
+
+  #tab-bar{display:flex; gap:4px; margin-bottom:14px;}
+  .tab-btn{
+    appearance:none; border:none; background:transparent; padding:8px 4px; margin-right:16px;
+    font-size:13px; font-weight:600; font-family:var(--sans); color:var(--text-muted);
+    cursor:pointer; border-bottom:2px solid transparent;
+  }
+  .tab-btn.active{color:var(--text); border-bottom-color:var(--accent);}
+  .tab-btn:hover{color:var(--text);}
+
+  #past-runs-panel{
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:6px; margin-bottom:24px;
+  }
+  #past-runs-empty{padding:18px; font-size:13px; color:var(--text-muted); text-align:center;}
+  .run-row{
+    display:flex; align-items:center; gap:12px; width:100%; padding:10px 10px;
+    border:none; background:transparent; border-radius:6px; cursor:pointer; font-family:var(--sans); text-align:left;
+  }
+  .run-row:hover{background:var(--bg);}
+  .run-row + .run-row{border-top:1px solid var(--border); border-radius:0;}
+  .run-row .badge{flex:0 0 auto;}
+  .run-row .run-request{
+    flex:1 1 auto; min-width:0; font-size:13px; color:var(--text);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .run-row .run-time{flex:0 0 auto; font-size:11px; color:var(--text-faint); font-family:var(--mono);}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Workflow debugger</h1>
+    <div class="sub">customer_support_v1</div>
+  </div>
+  <div id="poll-indicator"><span id="poll-dot"></span><span id="poll-label">idle</span></div>
+</header>
+
+<main>
+
+  <div id="tab-bar">
+    <button class="tab-btn active" id="tab-new">New request</button>
+    <button class="tab-btn" id="tab-past">Past runs</button>
+  </div>
+
+  <section id="submit-panel">
+    <label for="req-text">Customer request</label>
+    <textarea id="req-text" placeholder="e.g. My invoice charge looks wrong this month, can you check?"></textarea>
+    <div id="submit-row">
+      <button class="btn btn-primary" id="submit-btn">Submit request</button>
+    </div>
+  </section>
+
+  <section id="past-runs-panel" style="display:none;">
+    <div id="past-runs-list"><div id="past-runs-empty">Loading…</div></div>
+  </section>
+
+  <section id="run-panel">
+    <div id="run-meta">
+      <div id="run-id"></div>
+      <div id="overall-status">running</div>
+    </div>
+
+    <div id="reply-banner">
+      <div class="label">Final reply</div>
+      <div class="text" id="reply-text"></div>
+    </div>
+
+    <div id="dag"></div>
+  </section>
+
+</main>
+
+<div id="toast"></div>
+
+<script>
+const API_BASE = " https://agentic-workflow-engine-z3jf.onrender.com"; // adjust to your server's address
+
+const TIERS = [
+  [{id:'input', label:'Input'}],
+  [{id:'classify', label:'Classify'}, {id:'fetch_customer', label:'Fetch customer'}, {id:'fetch_account', label:'Fetch account'}],
+  [{id:'choose_path', label:'Choose path'}],
+  [{id:'create_linear_issue', label:'Create Linear issue'}, {id:'check_invoice', label:'Check invoice'}, {id:'human_approval', label:'Human approval'}],
+  [{id:'draft_reply_bug', label:'Draft reply (bug)'}, {id:'draft_reply_billing', label:'Draft reply (billing)'}, {id:'draft_reply_unclear', label:'Draft reply (unclear)'}],
+];
+const TERMINAL_NODES = ['draft_reply_bug', 'draft_reply_billing', 'draft_reply_unclear'];
+const EDGES = [
+  ['input', 'classify'], ['input', 'fetch_customer'], ['input', 'fetch_account'],
+  ['classify', 'choose_path'], ['fetch_customer', 'choose_path'], ['fetch_account', 'choose_path'],
+  ['choose_path', 'create_linear_issue'], ['choose_path', 'check_invoice'], ['choose_path', 'human_approval'],
+  ['create_linear_issue', 'draft_reply_bug'], ['check_invoice', 'draft_reply_billing'], ['human_approval', 'draft_reply_unclear'],
+];
+
+let runId = null;
+let pollTimer = null;
+let expanded = new Set();
+let busyNodes = new Set(); // nodes with an in-flight retry/approval call
+let nodeEvents = {}; // node_id -> event history for the currently open run
+let logsOpen = new Set(); // node ids whose event log panel is expanded
+let lastStates = {}; // most recent /state response, for on-demand single-node re-renders
+let dagBuilt = false;
+
+const $ = (sel) => document.querySelector(sel);
+
+function showToast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('visible');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('visible'), 4500);
+}
+
+function setPolling(active) {
+  $('#poll-dot').classList.toggle('live', active);
+  $('#poll-label').textContent = active ? 'polling' : 'idle';
+}
+
+async function apiFetch(path, options) {
+  let res;
+  try {
+    res = await fetch(API_BASE + path, options);
+  } catch (e) {
+    throw new Error('Could not reach the server — is it running at ' + API_BASE + '?');
+  }
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* empty body is fine */ }
+  if (!res.ok) {
+    const msg = (body && body.Error) ? body.Error : ('Request failed (' + res.status + ')');
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+// ---- submit ----
+
+$('#submit-btn').addEventListener('click', async () => {
+  const text = $('#req-text').value.trim();
+  if (!text) { showToast('Enter a request first.'); return; }
+
+  const btn = $('#submit-btn');
+  btn.disabled = true;
+  try {
+    const data = await apiFetch('/v1/req', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({req: text}),
+    });
+    openRun(data.req_id);
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Shared entry point for viewing a run, whether it just started or it's a
+// past run selected from the list — same reset, same dag/poll wiring either way.
+function openRun(id) {
+  runId = id;
+  expanded = new Set();
+  busyNodes = new Set();
+  nodeEvents = {};
+  logsOpen = new Set();
+  $('#run-id').textContent = 'run: ' + runId;
+  $('#run-panel').classList.add('visible');
+  $('#reply-banner').classList.remove('visible');
+  buildDag();
+  startPolling();
+}
+
+// ---- tabs / past runs ----
+
+$('#tab-new').addEventListener('click', () => switchTab('new'));
+$('#tab-past').addEventListener('click', () => switchTab('past'));
+
+function switchTab(tab) {
+  $('#tab-new').classList.toggle('active', tab === 'new');
+  $('#tab-past').classList.toggle('active', tab === 'past');
+  $('#submit-panel').style.display = tab === 'new' ? '' : 'none';
+  $('#past-runs-panel').style.display = tab === 'past' ? '' : 'none';
+  if (tab === 'past') loadPastRuns();
+}
+
+function formatTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+
+async function loadPastRuns() {
+  const list = $('#past-runs-list');
+  list.innerHTML = '<div id="past-runs-empty">Loading…</div>';
+  let runs;
+  try {
+    runs = await apiFetch('/v1/runs');
+  } catch (e) {
+    list.innerHTML = `<div id="past-runs-empty">${escapeHtml(e.message)}</div>`;
+    return;
+  }
+  if (!runs || runs.length === 0) {
+    list.innerHTML = '<div id="past-runs-empty">No runs yet — submit a request to see it here.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  runs.forEach(run => {
+    const status = run.status || 'running';
+    const row = document.createElement('button');
+    row.className = 'run-row';
+    row.innerHTML = `
+      <span class="badge ${status}">${status.replace('_', ' ')}</span>
+      <span class="run-request">${escapeHtml(run.request || '(no request text)')}</span>
+      <span class="run-time">${formatTime(run.created_at)}</span>
+    `;
+    row.addEventListener('click', () => {
+      switchTab('new'); // drop back to the main view so the loaded flowchart is visible
+      openRun(run.id);
+    });
+    list.appendChild(row);
+  });
+}
+
+// ---- dag rendering ----
+
+function buildDag() {
+  const dag = $('#dag');
+  dag.innerHTML = '<svg id="dag-edges"></svg>';
+  TIERS.forEach((tier) => {
+    const row = document.createElement('div');
+    row.className = 'tier-row';
+    tier.forEach(n => {
+      const card = document.createElement('div');
+      card.className = 'card status-pending';
+      card.id = 'card-' + n.id;
+      card.innerHTML = `
+        <div class="card-head" data-toggle="${n.id}">
+          <div>
+            <div class="card-title">${n.label}</div>
+            <span class="card-id">${n.id}</span>
+          </div>
+          <span class="badge pending" id="badge-${n.id}">pending</span>
+        </div>
+        <div class="card-meta" id="meta-${n.id}"></div>
+        <div class="card-detail" id="detail-${n.id}"></div>
+      `;
+      row.appendChild(card);
+    });
+    dag.appendChild(row);
+  });
+  dag.querySelectorAll('[data-toggle]').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = el.getAttribute('data-toggle');
+      if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+      $('#detail-' + id).classList.toggle('open', expanded.has(id));
+      drawEdges();
+    });
+  });
+  dagBuilt = true;
+  requestAnimationFrame(drawEdges);
+}
+
+// Draws curved connectors between actual card positions, so the DAG reads
+// as a diagram rather than a stack of cards. Recomputed whenever layout can
+// change: after build, after each poll, after expand/collapse, and on resize.
+function drawEdges() {
+  const dag = $('#dag');
+  const svg = $('#dag-edges');
+  if (!dag || !svg) return;
+  const dagRect = dag.getBoundingClientRect();
+  const w = dag.scrollWidth;
+  const h = dag.scrollHeight;
+  svg.setAttribute('width', w);
+  svg.setAttribute('height', h);
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+  const defs = `<defs><marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5"
+    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M1 1L9 5L1 9" fill="none" stroke="#b0aea3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker></defs>`;
+
+  let paths = '';
+  EDGES.forEach(([fromId, toId]) => {
+    const fromEl = document.getElementById('card-' + fromId);
+    const toEl = document.getElementById('card-' + toId);
+    if (!fromEl || !toEl) return;
+    const f = fromEl.getBoundingClientRect();
+    const t = toEl.getBoundingClientRect();
+    const x1 = f.left + f.width / 2 - dagRect.left;
+    const y1 = f.bottom - dagRect.top;
+    const x2 = t.left + t.width / 2 - dagRect.left;
+    const y2 = t.top - dagRect.top;
+    const midY = (y1 + y2) / 2;
+    paths += `<path d="M${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}"
+      fill="none" stroke="#b0aea3" stroke-width="1.6" marker-end="url(#arrowhead)"/>`;
+  });
+
+  svg.innerHTML = defs + paths;
+}
+
+let edgeResizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(edgeResizeTimer);
+  edgeResizeTimer = setTimeout(drawEdges, 150);
+});
+
+function pretty(obj) {
+  if (obj === null || obj === undefined) return '—';
+  try { return JSON.stringify(obj, null, 2); } catch (e) { return String(obj); }
+}
+
+function renderNode(node, state) {
+  const status = state ? state.Status : 'pending';
+  const card = document.getElementById('card-' + node.id);
+  const badge = document.getElementById('badge-' + node.id);
+  const meta = document.getElementById('meta-' + node.id);
+  const detail = document.getElementById('detail-' + node.id);
+
+  card.className = 'card status-' + status;
+  badge.className = 'badge ' + status;
+  badge.textContent = status.replace('_', ' ');
+
+  const attempts = state ? state.AttemptCount : 0;
+  meta.textContent = attempts > 0 ? `attempts: ${attempts}` : '';
+
+  const isApproval = node.id === 'human_approval';
+  const forceOpen = isApproval && status === 'awaiting_approval';
+  const isOpen = expanded.has(node.id) || forceOpen;
+  detail.classList.toggle('open', isOpen);
+
+  let html = '';
+  html += `<h4>Input</h4><pre>${pretty(state && state.Input)}</pre>`;
+  html += `<h4>Output</h4><pre>${pretty(state && state.Output)}</pre>`;
+  if (state && state.Error) {
+    html += `<h4>Error</h4><div class="err">${escapeHtml(state.Error)}</div>`;
+  }
+
+  let actions = '';
+  if (status === 'failed') {
+    const busy = busyNodes.has(node.id);
+    actions += `<button class="btn btn-outline retry-btn" data-node="${node.id}" ${busy ? 'disabled' : ''}>${busy ? 'Retrying…' : 'Retry node'}</button>`;
+  }
+  if (isApproval && status === 'awaiting_approval') {
+    const busy = busyNodes.has(node.id);
+    actions += `<button class="btn btn-approve approve-btn" data-decision="approved" ${busy ? 'disabled' : ''}>Approve</button>`;
+    actions += `<button class="btn btn-reject approve-btn" data-decision="rejected" ${busy ? 'disabled' : ''}>Reject</button>`;
+  }
+  actions += `<button class="btn btn-outline logs-btn" data-node="${node.id}">${logsOpen.has(node.id) ? 'Hide logs' : 'Show logs'}</button>`;
+  html += `<div class="card-actions">${actions}</div>`;
+
+  if (logsOpen.has(node.id)) {
+    html += `<h4>Event log</h4>${renderLogList(nodeEvents[node.id])}`;
+  }
+
+  detail.innerHTML = html;
+
+  detail.querySelectorAll('.retry-btn').forEach(b => b.addEventListener('click', () => retryNode(node.id)));
+  detail.querySelectorAll('.approve-btn').forEach(b => b.addEventListener('click', () => submitApproval(b.dataset.decision)));
+  detail.querySelectorAll('.logs-btn').forEach(b => b.addEventListener('click', () => toggleLogs(node.id)));
+}
+
+function renderLogList(entry) {
+  if (!entry) return '<div class="log-empty">Loading…</div>';
+  if (entry.error) return `<div class="err">${escapeHtml(entry.error)}</div>`;
+  if (entry.length === 0) return '<div class="log-empty">No events recorded yet.</div>';
+  return '<div class="log-list">' + entry.map(ev => `
+    <div class="log-row">
+      <div class="log-meta-line">
+        <span class="log-status ${ev.status}">${ev.status.replace('_', ' ')}</span>
+        <span class="log-time">${formatLogTime(ev.created_at)}</span>
+        <span class="log-attempt">attempt ${ev.attempt_count}</span>
+      </div>
+      ${ev.message ? `<div class="log-message">${escapeHtml(ev.message)}</div>` : ''}
+    </div>`).join('') + '</div>';
+}
+
+function formatLogTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+
+// Toggling logs re-renders just this one card immediately from lastStates,
+// rather than waiting up to 2s for the next poll tick to pick up the change.
+function toggleLogs(nodeId) {
+  if (logsOpen.has(nodeId)) {
+    logsOpen.delete(nodeId);
+  } else {
+    logsOpen.add(nodeId);
+    loadNodeEvents(nodeId);
+  }
+  const node = TIERS.flat().find(n => n.id === nodeId);
+  renderNode(node, lastStates[nodeId]);
+  drawEdges();
+}
+
+async function loadNodeEvents(nodeId) {
+  try {
+    nodeEvents[nodeId] = await apiFetch(`/v1/runs/${runId}/nodes/${nodeId}/events`);
+  } catch (e) {
+    nodeEvents[nodeId] = {error: e.message};
+  }
+  const node = TIERS.flat().find(n => n.id === nodeId);
+  renderNode(node, lastStates[nodeId]);
+  drawEdges();
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function updateOverallStatus(states) {
+  const el = $('#overall-status');
+  const completedTerminal = TERMINAL_NODES.find(id => states[id] && states[id].Status === 'completed');
+  const anyFailed = Object.values(states).some(s => s.Status === 'failed');
+  const awaiting = states['human_approval'] && states['human_approval'].Status === 'awaiting_approval';
+
+  if (completedTerminal) {
+    el.textContent = 'Completed';
+    el.className = 'completed';
+    $('#reply-text').textContent = (states[completedTerminal].Output && states[completedTerminal].Output.reply) || '(no reply text found)';
+    $('#reply-banner').classList.add('visible');
+    stopPolling();
+  } else if (awaiting) {
+    el.textContent = 'Awaiting approval';
+    el.className = 'awaiting';
+  } else if (anyFailed) {
+    el.textContent = 'Attention needed';
+    el.className = 'attention';
+  } else {
+    el.textContent = 'Running';
+    el.className = 'running';
+  }
+}
+
+// ---- polling ----
+
+function startPolling() {
+  stopPolling();
+  setPolling(true);
+  pollState();
+  pollTimer = setInterval(pollState, 2000);
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+  setPolling(false);
+}
+
+async function pollState() {
+  if (!runId) return;
+  let states;
+  try {
+    states = await apiFetch(`/v1/runs/${runId}/state`);
+  } catch (e) {
+    if (e.status === 404) return; // run row not written yet — try again next tick
+    showToast(e.message);
+    return;
+  }
+  lastStates = states;
+  TIERS.flat().forEach(node => renderNode(node, states[node.id]));
+  updateOverallStatus(states);
+  drawEdges();
+  logsOpen.forEach(nodeId => loadNodeEvents(nodeId));
+}
+
+// ---- actions ----
+
+async function retryNode(nodeId) {
+  busyNodes.add(nodeId);
+  renderCurrent();
+  try {
+    await apiFetch(`/v1/runs/${runId}/nodes/${nodeId}/retry`, {method: 'POST'});
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    busyNodes.delete(nodeId);
+    pollState();
+  }
+}
+
+async function submitApproval(decision) {
+  const nodeId = 'human_approval';
+  busyNodes.add(nodeId);
+  renderCurrent();
+  try {
+    await apiFetch(`/v1/runs/${runId}/approval`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({decision}),
+    });
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    busyNodes.delete(nodeId);
+    pollState();
+  }
+}
+
+function renderCurrent() {
+  // re-render disabled states immediately without waiting for the next poll
+  TIERS.flat().forEach(node => {
+    const detail = document.getElementById('detail-' + node.id);
+    detail.querySelectorAll('button').forEach(b => {
+      if (busyNodes.has(node.id)) b.setAttribute('disabled', 'true');
+    });
+  });
+}
+</script>
+</body>
+</html>
